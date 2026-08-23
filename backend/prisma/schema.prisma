@@ -1,0 +1,282 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  ADMIN
+  CUSTOMER
+  AGENT
+}
+
+enum AgentStatus {
+  AVAILABLE
+  BUSY
+  OFFLINE
+}
+
+enum OrderType {
+  B2B
+  B2C
+}
+
+enum PaymentType {
+  PREPAID
+  COD
+}
+
+enum RouteType {
+  INTRA_ZONE
+  INTER_ZONE
+}
+
+enum OrderStatus {
+  CREATED
+  ASSIGNED
+  PICKED_UP
+  IN_TRANSIT
+  OUT_FOR_DELIVERY
+  DELIVERED
+  FAILED
+  RESCHEDULED
+  CANCELLED
+}
+
+enum NotificationChannel {
+  EMAIL
+  SMS
+}
+
+model User {
+  id             String          @id @default(uuid())
+  email          String          @unique
+  password       String
+  name           String
+  phone          String?
+  role           Role            @default(CUSTOMER)
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+
+  agentProfile   AgentProfile?
+  orders         Order[]         @relation("CustomerOrders")
+  assignedOrders Order[]         @relation("AssignedAgent")
+  trackingEvents TrackingEvent[]
+  auditLogs      AuditLog[]
+
+  @@map("users")
+}
+
+model AgentProfile {
+  id             String      @id @default(uuid())
+  userId         String      @unique
+  user           User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  currentLat     Float
+  currentLng     Float
+  isOnline       Boolean     @default(true)
+  status         AgentStatus @default(AVAILABLE)
+  assignedZoneId String?
+  assignedZone   Zone?       @relation(fields: [assignedZoneId], references: [id])
+  maxCapacity    Int         @default(5)
+  vehicleType    String      @default("BIKE")
+  rating         Float       @default(4.8)
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+
+  @@map("agent_profiles")
+}
+
+model Zone {
+  id          String         @id @default(uuid())
+  name        String         @unique
+  code        String         @unique
+  description String?
+  active      Boolean        @default(true)
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+
+  areas           ZoneArea[]
+  agents          AgentProfile[]
+  pickupOrders    Order[]        @relation("PickupZone")
+  dropOrders      Order[]        @relation("DropZone")
+  pickupRateCards RateCard[]     @relation("PickupZoneRates")
+  dropRateCards   RateCard[]     @relation("DropZoneRates")
+
+  @@map("zones")
+}
+
+model ZoneArea {
+  id        String   @id @default(uuid())
+  zoneId    String
+  zone      Zone     @relation(fields: [zoneId], references: [id], onDelete: Cascade)
+  pincode   String   @unique
+  areaName  String
+  latMin    Float?
+  latMax    Float?
+  lngMin    Float?
+  lngMax    Float?
+  createdAt DateTime @default(now())
+
+  @@index([pincode])
+  @@map("zone_areas")
+}
+
+model Address {
+  id        String   @id @default(uuid())
+  line1     String
+  line2     String?
+  city      String
+  state     String
+  pincode   String
+  latitude  Float
+  longitude Float
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  pickupOrders Order[] @relation("PickupAddress")
+  dropOrders   Order[] @relation("DropAddress")
+
+  @@index([pincode])
+  @@map("addresses")
+}
+
+model RateCard {
+  id            String    @id @default(uuid())
+  pickupZoneId  String
+  pickupZone    Zone      @relation("PickupZoneRates", fields: [pickupZoneId], references: [id])
+  dropZoneId    String
+  dropZone      Zone      @relation("DropZoneRates", fields: [dropZoneId], references: [id])
+  orderType     OrderType
+  baseWeightKg  Float     @default(1.0)
+  basePrice     Float
+  perKgPrice    Float
+  codFlatFee    Float     @default(0.0)
+  codPercentage Float     @default(0.0)
+  description   String?
+  isActive      Boolean   @default(true)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@unique([pickupZoneId, dropZoneId, orderType])
+  @@map("rate_cards")
+}
+
+model Order {
+  id                   String       @id @default(uuid())
+  trackingNumber       String       @unique
+  customerId           String
+  customer             User         @relation("CustomerOrders", fields: [customerId], references: [id])
+  agentId              String?
+  agent                User?        @relation("AssignedAgent", fields: [agentId], references: [id])
+  orderType            OrderType    @default(B2C)
+  paymentType          PaymentType  @default(PREPAID)
+  orderValue           Float        @default(0.0)
+  declaredContent      String?
+
+  length               Float        // cm
+  breadth              Float        // cm
+  height               Float        // cm
+  actualWeight         Float        // kg
+  volumetricWeight     Float        // (L*B*H)/5000 in kg
+  chargeableWeight     Float        // max(actual, volumetric)
+
+  pickupAddressId      String
+  pickupAddress        Address      @relation("PickupAddress", fields: [pickupAddressId], references: [id])
+  pickupZoneId         String?
+  pickupZone           Zone?        @relation("PickupZone", fields: [pickupZoneId], references: [id])
+
+  dropAddressId        String
+  dropAddress          Address      @relation("DropAddress", fields: [dropAddressId], references: [id])
+  dropZoneId           String?
+  dropZone             Zone?        @relation("DropZone", fields: [dropZoneId], references: [id])
+
+  routeType            RouteType    @default(INTRA_ZONE)
+  baseFare             Float
+  weightFare           Float
+  codFare              Float
+  taxAmount            Float        @default(0.0)
+  totalAmount          Float
+
+  status               OrderStatus  @default(CREATED)
+  assignedAt           DateTime?
+  pickedUpAt           DateTime?
+  deliveredAt          DateTime?
+  failedAt             DateTime?
+  rescheduledAt        DateTime?
+
+  scheduledDeliveryDate DateTime?
+  rescheduleReason     String?
+  rescheduleSlot       String?
+  failureReason        String?
+  failureNotes         String?
+  deliveryNotes        String?
+
+  trackingEvents       TrackingEvent[]
+  notifications        NotificationLog[]
+  createdAt            DateTime     @default(now())
+  updatedAt            DateTime     @updatedAt
+
+  @@index([status])
+  @@index([customerId])
+  @@index([agentId])
+  @@index([pickupZoneId])
+  @@index([dropZoneId])
+  @@index([createdAt])
+  @@map("orders")
+}
+
+model TrackingEvent {
+  id          String       @id @default(uuid())
+  orderId     String
+  order       Order        @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  fromStatus  OrderStatus?
+  toStatus    OrderStatus
+  actorId     String?
+  actor       User?        @relation(fields: [actorId], references: [id])
+  actorRole   Role
+  actorName   String
+  remarks     String?
+  locationLat Float?
+  locationLng Float?
+  createdAt   DateTime     @default(now())
+
+  @@index([orderId, createdAt])
+  @@map("tracking_events")
+}
+
+model AuditLog {
+  id         String   @id @default(uuid())
+  actorId    String
+  actor      User     @relation(fields: [actorId], references: [id])
+  action     String   // e.g., ORDER_STATUS_OVERRIDE, RATE_CARD_UPDATE, AGENT_ASSIGNMENT, ZONE_UPDATE
+  entityType String   // e.g., ORDER, RATE_CARD, AGENT, ZONE
+  entityId   String
+  reason     String?
+  metadata   Json?
+  createdAt  DateTime @default(now())
+
+  @@index([entityType, entityId])
+  @@index([actorId])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+model NotificationLog {
+  id               String              @id @default(uuid())
+  orderId          String?
+  order            Order?              @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  recipient        String
+  channel          NotificationChannel @default(EMAIL)
+  eventType        String
+  subject          String
+  content          String
+  status           String              @default("SENT")
+  providerResponse String?
+  createdAt        DateTime            @default(now())
+
+  @@index([orderId])
+  @@map("notification_logs")
+}
