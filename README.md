@@ -4,6 +4,8 @@ A production-quality, full-stack last-mile logistics platform with zone-based pr
 
 ---
 
+## The deployment of backend and frontend is done on render the frontend URL is https://last-mile-delivery-frontend.onrender.com
+## backend URL is https://last-mile-delivery-tracker-zi13.onrender.com
 ## Tech Stack
 
 | Layer | Technology |
